@@ -15,6 +15,9 @@ import ru.kirzhq.wazzup.dto.CreateContactRequest;
 import ru.kirzhq.wazzup.dto.WazzupContact;
 import ru.kirzhq.wazzup.dto.WazzupContactsResponse;
 import ru.kirzhq.wazzup.service.ContactService;
+import ru.kirzhq.wazzup.service.ChatActivityService;
+import java.time.Instant;
+import java.util.Map;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import ru.kirzhq.wazzup.dto.RenameContactRequest;
@@ -28,9 +31,16 @@ import org.springframework.validation.annotation.Validated;
 public class ContactController {
 
     private final ContactService contactService;
+    private final ChatActivityService chatActivityService;
 
-    public ContactController(ContactService contactService) {
+    public ContactController(ContactService contactService, ChatActivityService chatActivityService) {
         this.contactService = contactService;
+        this.chatActivityService = chatActivityService;
+    }
+
+    @GetMapping("/activity")
+    public Map<String, Instant> getActivity() {
+        return chatActivityService.getAll();
     }
 
     @GetMapping

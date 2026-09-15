@@ -10,7 +10,9 @@ import { useNavigate } from 'react-router-dom'
 import {
   createContact,
   deleteContact,
+  getContactActivity,
   getContacts,
+  renameContact,
   updateContact,
 } from '../api/contactsApi'
 import { getApiErrorMessage } from '../api/getApiErrorMessage'
@@ -141,7 +143,15 @@ export function ContactsPage() {
       const networks = getContactNetworks(contact)
       return networks.some((network) => !hiddenNetworks.has(network))
     })
-    if (contactSort === 'newest') return filtered.reverse()
+    if (contactSort === 'newest') {
+      return filtered.sort((left, right) => {
+        const leftTime = left.lastActivityAt
+          ? new Date(left.lastActivityAt).getTime() : Number.NEGATIVE_INFINITY
+        const rightTime = right.lastActivityAt
+          ? new Date(right.lastActivityAt).getTime() : Number.NEGATIVE_INFINITY
+        return rightTime - leftTime
+      })
+    }
     return filtered.sort((left, right) => {
       const leftStartsWithLetter = /^\p{L}/u.test(left.name.trim())
       const rightStartsWithLetter = /^\p{L}/u.test(right.name.trim())
@@ -193,7 +203,22 @@ export function ContactsPage() {
     try {
       setIsLoading(true)
       setError('')
-      setContacts(await getContacts(search))
+      const [loadedContacts, activity] = await Promise.all([
+        getContacts(search),
+        getContactActivity(),
+      ])
+      setContacts(loadedContacts.map((contact) => {
+        const timestamps = (contact.contactData ?? [])
+          .map((data) => activity[
+            `${data.chatType.toLowerCase()}:${data.chatId}`
+          ])
+          .filter((value): value is string => Boolean(value))
+          .sort()
+        return {
+          ...contact,
+          lastActivityAt: timestamps.at(-1) ?? null,
+        }
+      }))
     } catch (requestError) {
       setError(
         getApiErrorMessage(
@@ -376,12 +401,19 @@ export function ContactsPage() {
     try {
       setIsEditing(true)
       setError('')
-      await updateContact(editingContact.id, {
-        name: editingName.trim(),
-        phone: normalizePhone(editingPhone),
-        chatType: editingChatType,
-        chatId: getContactChatId(editingContact, editingChatType),
-      })
+      const originalPhone = normalizePhone(getContactPhone(editingContact))
+      const originalType = editingContact.contactData?.[0]?.chatType
+      if (originalPhone === normalizePhone(editingPhone)
+          && originalType === editingChatType) {
+        await renameContact(editingContact.id, editingName.trim())
+      } else {
+        await updateContact(editingContact.id, {
+          name: editingName.trim(),
+          phone: normalizePhone(editingPhone),
+          chatType: editingChatType,
+          chatId: getContactChatId(editingContact, editingChatType),
+        })
+      }
       setEditingContact(null)
       await loadContacts(activeSearch)
     } catch (requestError) {
@@ -741,12 +773,13 @@ export function ContactsPage() {
             </p>
           ) : (
             <div className="overflow-x-auto rounded-b-3xl">
-              <table className="w-full min-w-[720px]">
+              <table className="w-full min-w-[860px]">
                 <thead className="bg-slate-50 text-sm text-slate-600">
                   <tr>
                     <th className="px-6 py-4 text-left">Имя</th>
                     <th className="px-6 py-4 text-left">Телефон</th>
                     <th className="px-6 py-4 text-left">Мессенджер</th>
+                    <th className="px-6 py-4 text-left">Последнее сообщение</th>
                     <th className="px-6 py-4 text-right">Действия</th>
                   </tr>
                 </thead>
@@ -768,6 +801,17 @@ export function ContactsPage() {
                         </td>
                         <td className="px-6 py-4 text-slate-700">
                           {networks.length > 0 ? networks.join(', ') : '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-6 py-4 text-slate-700">
+                          {contact.lastActivityAt
+                            ? new Date(contact.lastActivityAt).toLocaleString('ru-RU', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })
+                            : '—'}
                         </td>
                         <td className="px-6 py-4 text-right">
                           <>

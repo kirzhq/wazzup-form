@@ -31,6 +31,11 @@ export async function getContacts(
   return response.data.data
 }
 
+export async function getContactActivity(): Promise<Record<string, string>> {
+  const response = await httpClient.get<Record<string, string>>('/contacts/activity')
+  return response.data
+}
+
 export async function createContact(
   request: CreateContactRequest,
 ): Promise<Contact> {

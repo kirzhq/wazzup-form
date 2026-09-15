@@ -29,6 +29,7 @@ public class PartnerWebhookService {
     private final WazzupPartnerProperties properties;
     private final ContactService contactService;
     private final PendingContactService pendingContactService;
+    private final ChatActivityService chatActivityService;
     private final ProcessedWebhookRepository processedWebhookRepository;
     private final TaskExecutor taskExecutor;
     private final RestClient restClient = WazzupRestClientFactory.create(
@@ -40,6 +41,7 @@ public class PartnerWebhookService {
             WazzupPartnerProperties properties,
             ContactService contactService,
             PendingContactService pendingContactService,
+            ChatActivityService chatActivityService,
             ProcessedWebhookRepository processedWebhookRepository,
             @Qualifier("applicationTaskExecutor") TaskExecutor taskExecutor
     ) {
@@ -47,6 +49,7 @@ public class PartnerWebhookService {
         this.properties = properties;
         this.contactService = contactService;
         this.pendingContactService = pendingContactService;
+        this.chatActivityService = chatActivityService;
         this.processedWebhookRepository = processedWebhookRepository;
         this.taskExecutor = taskExecutor;
     }
@@ -153,6 +156,7 @@ public class PartnerWebhookService {
                 || "telegram".equalsIgnoreCase(chatType)
                 || "whatsapp".equalsIgnoreCase(chatType))) return;
         String chatId = string(recipient.get("chat_id"));
+        chatActivityService.record(chatType, chatId, Instant.now());
         String name = string(recipient.get("name"));
         String username = string(recipient.get("username"));
         String phone = string(recipient.get("phone"));

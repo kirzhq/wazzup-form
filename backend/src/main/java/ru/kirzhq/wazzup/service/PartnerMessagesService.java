@@ -35,6 +35,7 @@ public class PartnerMessagesService {
     private final SettingsService settingsService;
     private final PendingContactService pendingContactService;
     private final ContactService contactService;
+    private final ChatActivityService chatActivityService;
     private final WazzupPartnerProperties properties;
     private final RestClient restClient = WazzupRestClientFactory.create(
             "https://tech.wazzup24.com/v2"
@@ -45,11 +46,13 @@ public class PartnerMessagesService {
                                   SettingsService settingsService,
                                   PendingContactService pendingContactService,
                                   ContactService contactService,
+                                  ChatActivityService chatActivityService,
                                   WazzupPartnerProperties properties) {
         this.oauthService = oauthService;
         this.settingsService = settingsService;
         this.pendingContactService = pendingContactService;
         this.contactService = contactService;
+        this.chatActivityService = chatActivityService;
         this.properties = properties;
     }
 
@@ -63,8 +66,11 @@ public class PartnerMessagesService {
                 return;
             }
             Instant lastSync = settings.getMessagesLastSyncedAt();
-            if (lastSync == null || Duration.between(lastSync, Instant.now()).toHours() >= 24) {
-                startDump(lastSync == null ? INITIAL_SYNC_START : lastSync.minus(Duration.ofDays(2)));
+            if (lastSync == null || chatActivityService.isEmpty()
+                    || Duration.between(lastSync, Instant.now()).toHours() >= 24) {
+                startDump(lastSync == null || chatActivityService.isEmpty()
+                        ? INITIAL_SYNC_START
+                        : lastSync.minus(Duration.ofDays(2)));
             }
         } catch (Exception exception) {
             log.warn("Не удалось синхронизировать собеседников Wazzup: {}", exception.getMessage());
@@ -147,7 +153,7 @@ public class PartnerMessagesService {
                 boolean inbound = "inbound".equalsIgnoreCase(direction);
                 boolean outbound = "outbound".equalsIgnoreCase(direction);
                 if (!inbound && !outbound) continue;
-                String transport = field(record, "transport", "chat_type");
+                String transport = field(record, "chat_type", "transport");
                 String chatId = field(record, "chat_id");
                 if (transport == null || chatId == null) continue;
                 String normalizedTransport = normalizeTransport(transport);
@@ -182,6 +188,9 @@ public class PartnerMessagesService {
                 }
             }
         }
+        candidates.forEach((key, value) -> chatActivityService.record(
+                value.candidate().chatType(), value.candidate().chatId(), value.timestamp()
+        ));
         Set<String> existingChatKeys = contactService.getExistingChatKeys();
         List<ContactService.ChatContactCandidate> missing = candidates.values().stream()
                 .map(timed -> {

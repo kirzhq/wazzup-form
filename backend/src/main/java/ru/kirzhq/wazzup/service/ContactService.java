@@ -22,6 +22,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.LinkedHashMap;
+import java.util.Comparator;
+import java.util.Map;
 
 @Service
 public class ContactService {
@@ -49,9 +52,9 @@ public class ContactService {
             String name,
             String phone
     ) {
-        List<WazzupContact> allContacts = getAllContacts().stream()
+        List<WazzupContact> allContacts = deduplicateForDisplay(getAllContacts().stream()
                 .filter(this::hasSupportedChat)
-                .toList();
+                .toList());
 
         if (!StringUtils.hasText(name) && !StringUtils.hasText(phone)) {
             return new WazzupContactsResponse(
@@ -103,6 +106,16 @@ public class ContactService {
                 chatType, phone, responsibleUserId.trim(), channel,
                 initialMessage
         );
+
+        WazzupContact existing = findContactByEndpoint(chatType, sent.chatId(), phone);
+        if (existing != null) {
+            WazzupContact updated = new WazzupContact(
+                    existing.id(), existing.responsibleUserId(), name,
+                    existing.contactData(), existing.uri()
+            );
+            wazzupApiClient.saveContacts(List.of(updated));
+            return updated;
+        }
         boolean usePhone = "telegram".equals(chatType) || "max".equals(chatType);
         WazzupContactData contactData = new WazzupContactData(
                 chatType,
@@ -292,6 +305,33 @@ public class ContactService {
                         data.chatType().trim().toLowerCase(Locale.ROOT)
                 )
                         && StringUtils.hasText(data.chatId()));
+    }
+
+    private List<WazzupContact> deduplicateForDisplay(List<WazzupContact> contacts) {
+        Map<String, WazzupContact> unique = new LinkedHashMap<>();
+        for (WazzupContact contact : contacts) {
+            String signature = contact.contactData().stream()
+                    .filter(java.util.Objects::nonNull)
+                    .filter(data -> StringUtils.hasText(data.chatType())
+                            && StringUtils.hasText(data.chatId()))
+                    .map(data -> normalizeImportedChatType(data.chatType())
+                            + ":" + data.chatId().trim())
+                    .distinct()
+                    .sorted(Comparator.naturalOrder())
+                    .reduce((left, right) -> left + "|" + right)
+                    .orElse("contact:" + contact.id());
+            unique.merge(signature, contact, this::preferVisibleDuplicate);
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    private WazzupContact preferVisibleDuplicate(WazzupContact first, WazzupContact second) {
+        boolean firstCreatedByApplication = first.id().matches("\\d{13}-.*");
+        boolean secondCreatedByApplication = second.id().matches("\\d{13}-.*");
+        if (firstCreatedByApplication != secondCreatedByApplication) {
+            return secondCreatedByApplication ? second : first;
+        }
+        return second;
     }
 
     private boolean matchesName(
@@ -524,31 +564,61 @@ public class ContactService {
         WazzupContactData existingData = existingContact.contactData() == null
                 ? null
                 : existingContact.contactData().stream()
-                .filter(data -> data != null && chatType.equalsIgnoreCase(data.chatType()))
+                .filter(data -> data != null
+                        && chatType.equalsIgnoreCase(data.chatType())
+                        && (!StringUtils.hasText(request.chatId())
+                        || request.chatId().trim().equals(data.chatId())))
                 .findFirst().orElse(null);
-        String preservedChatId = StringUtils.hasText(request.chatId())
-                ? request.chatId().trim()
-                : existingData == null ? phone : existingData.chatId();
-        WazzupContactData updatedData = "telegram".equals(chatType) || "max".equals(chatType)
+        if (existingData == null) {
+            throw new IllegalArgumentException(
+                    "Мессенджер существующего контакта менять нельзя. Создайте новый контакт"
+            );
+        }
+        if (("whatsapp".equals(chatType) || "viber".equals(chatType))
+                && !normalizePhone(existingData.chatId()).equals(phone)) {
+            throw new IllegalArgumentException(
+                    "Номер существующего чата менять нельзя. Создайте новый контакт"
+            );
+        }
+
+        WazzupContactData updatedData = ("telegram".equals(chatType) || "max".equals(chatType))
                 ? new WazzupContactData(
-                chatType,
-                preservedChatId,
-                existingData == null ? null : existingData.username(),
-                phone.isBlank() ? null : phone
-        )
-                : createContactData(chatType, phone);
+                existingData.chatType(), existingData.chatId(), existingData.username(),
+                phone.isBlank() ? existingData.phone() : phone
+        ) : existingData;
+        List<WazzupContactData> preservedData = existingContact.contactData().stream()
+                .map(data -> data == existingData ? updatedData : data)
+                .toList();
         WazzupContact updatedContact = new WazzupContact(
                 existingContact.id(),
-                StringUtils.hasText(responsibleUserId)
-                        ? responsibleUserId.trim()
-                        : existingContact.responsibleUserId(),
+                existingContact.responsibleUserId(),
                 request.name().trim(),
-                List.of(updatedData),
+                preservedData,
                 existingContact.uri()
         );
 
         wazzupApiClient.saveContacts(List.of(updatedContact));
         return updatedContact;
+    }
+
+    private WazzupContact findContactByEndpoint(String chatType, String chatId, String phone) {
+        String normalizedType = normalizeChatType(chatType);
+        String normalizedChatId = StringUtils.hasText(chatId) ? chatId.trim() : "";
+        String normalizedPhone = normalizePhone(phone);
+        return getAllContacts().stream()
+                .filter(contact -> contact != null && contact.contactData() != null)
+                .filter(contact -> contact.contactData().stream().anyMatch(data -> {
+                    if (data == null || !normalizedType.equalsIgnoreCase(data.chatType())) return false;
+                    if (StringUtils.hasText(data.chatId())
+                            && data.chatId().trim().equals(normalizedChatId)) return true;
+                    String existingPhone = normalizePhone(data.phone());
+                    if (("whatsapp".equals(normalizedType) || "viber".equals(normalizedType))
+                            && StringUtils.hasText(data.chatId())) {
+                        existingPhone = normalizePhone(data.chatId());
+                    }
+                    return !normalizedPhone.isBlank() && normalizedPhone.equals(existingPhone);
+                }))
+                .findFirst().orElse(null);
     }
 
     private WazzupContact findContactById(String contactId) {

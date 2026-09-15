@@ -126,6 +126,47 @@ class ContactServiceTests {
     }
 
     @Test
+    void hidesDuplicateContactsWithTheSameChat() {
+        WazzupContact original = contact(
+                "06b575d7-103a-4f0c-8326-bb7f15d097ce",
+                "Алексей «Автонордсервис»", "79697246545"
+        );
+        WazzupContact createdByApplication = contact(
+                "1789459129731-5e296db6-b4e",
+                "Алексей «Автонордсервис»", "79697246545"
+        );
+        when(client.getContactsPage(0)).thenReturn(new WazzupContactsResponse(
+                2L, List.of(original, createdByApplication)
+        ));
+
+        WazzupContactsResponse response = service.getContacts(null, null);
+
+        assertThat(response.count()).isEqualTo(1);
+        assertThat(response.data()).extracting(WazzupContact::id)
+                .containsExactly("1789459129731-5e296db6-b4e");
+    }
+
+    @Test
+    void preservesAnInternationalWhatsappNumberWhenRenaming() {
+        WazzupContact existing = contact(
+                "contact-de", "Alter Name", "4915123456789"
+        );
+        when(client.getContactById("contact-de")).thenReturn(existing);
+
+        WazzupContact result = service.updateContact(
+                "contact-de",
+                new UpdateContactRequest(
+                        "Neuer Name", "+49 151 23456789",
+                        "whatsapp", "4915123456789"
+                ),
+                "another-user"
+        );
+
+        assertThat(result.contactData()).isEqualTo(existing.contactData());
+        assertThat(result.responsibleUserId()).isEqualTo(existing.responsibleUserId());
+    }
+
+    @Test
     void returnsOnlyContactsLinkedToSupportedChats() {
         WazzupContact linked = contact("id-1", "Клиент", "79991234567");
         WazzupContact empty = new WazzupContact(
@@ -154,7 +195,7 @@ class ContactServiceTests {
     }
 
     @Test
-    void updatesAllEditableContactFields() {
+    void updatesNameAndPhoneWithoutReplacingChatIdentity() {
         WazzupContact existing =
                 contact("contact-1", "Старое имя", "79991234567");
         when(client.getContactById("contact-1")).thenReturn(existing);
@@ -163,19 +204,16 @@ class ContactServiceTests {
                 "contact-1",
                 new UpdateContactRequest(
                         "Новое имя",
-                        "+7 (999) 000-11-22",
-                        "telegram",
-                        null
+                        "+7 (999) 123-45-67",
+                        "whatsapp",
+                        "79991234567"
                 ),
                 "user-2"
         );
 
         assertThat(result.name()).isEqualTo("Новое имя");
-        assertThat(result.contactData().getFirst().chatType())
-                .isEqualTo("telegram");
-        assertThat(result.contactData().getFirst().phone())
-                .isEqualTo("79990001122");
-        assertThat(result.responsibleUserId()).isEqualTo("user-2");
+        assertThat(result.contactData()).isEqualTo(existing.contactData());
+        assertThat(result.responsibleUserId()).isEqualTo("user-1");
         verify(client).saveContacts(argThat(contacts ->
                 contacts.size() == 1
                         && contacts.getFirst().id().equals("contact-1")
@@ -208,6 +246,8 @@ class ContactServiceTests {
 
     @Test
     void createsWhatsappContactWithResponsibleUserAndPhoneChatId() {
+        when(client.getContactsPage(0))
+                .thenReturn(new WazzupContactsResponse(0L, List.of()));
         when(client.getChannels()).thenReturn(new WazzupChannel[]{
                 new WazzupChannel("channel-1", "whatsapp", "79990000000", "active")
         });

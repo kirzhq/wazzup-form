@@ -15,14 +15,14 @@ export function formatPhone(value: string): string {
     return ''
   }
 
-  if (digits.length <= 10 && !digits.startsWith('7')) {
+  // Десять цифр считаем российским номером без кода страны.
+  // Международные номера не сокращаем и не дополняем кодом +7.
+  if (digits.length === 10) {
     digits = `7${digits}`
   }
 
-  digits = digits.slice(0, 11)
-
-  if (!digits.startsWith('7')) {
-    return `+${digits.replace(/(\d{3})(?=\d)/g, '$1 ').trim()}`
+  if (!digits.startsWith('7') || digits.length !== 11) {
+    return `+${digits}`
   }
 
   const country = digits.slice(0, 1)

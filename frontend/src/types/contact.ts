@@ -11,4 +11,5 @@ export interface Contact {
   name: string
   contactData: ContactData[]
   uri: string | null
+  lastActivityAt?: string | null
 }
